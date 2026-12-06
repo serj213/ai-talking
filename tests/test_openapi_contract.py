@@ -28,3 +28,19 @@ def test_health_route_uses_generated_status_code() -> None:
     )
 
     assert route.status_code == HEALTH_STATUS_CODE
+
+
+def test_voice_openapi_stream_matches_source_and_declares_per_line_events() -> None:
+    source = json.loads((Path(__file__).parent.parent / "openapi/openapi.yaml").read_text())
+    runtime = create_app(AppSettings(_env_file=None)).openapi()
+    path = "/v1/conversations/{conversation_id}/voice-messages"
+
+    operation = runtime["paths"][path]["post"]
+    assert operation == source["paths"][path]["post"]
+    assert operation["requestBody"]["content"]["audio/wav"]["schema"]["format"] == "binary"
+    stream = operation["responses"]["200"]["content"]["application/x-ndjson"]
+    assert stream["schema"] == {
+        "type": "string", "x-ndjson-item-schema": {"$ref": "#/components/schemas/VoiceEvent"}
+    }
+    for name in ("VoiceEvent", "VoiceStatusEvent", "VoiceResultEvent", "VoiceErrorEvent", "ErrorResponse"):
+        assert runtime["components"]["schemas"][name] == source["components"]["schemas"][name]

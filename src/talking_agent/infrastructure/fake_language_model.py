@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from talking_agent.application.conversations import GenerateReplyRequest
 
@@ -15,4 +16,7 @@ class FakeLanguageModel:
         if self._block_first_reply and len(self.requests) == 1:
             self.first_request_started.set()
             await self.allow_first_reply.wait()
-        return "This is a fake reply."
+        reply = "This is a fake reply."
+        if request.voice:
+            return json.dumps({"text": reply, "emotion": "neutral"})
+        return reply
