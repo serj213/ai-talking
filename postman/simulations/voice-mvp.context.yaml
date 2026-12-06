@@ -1,0 +1,30 @@
+purpose:
+  stands_in_for: Deepgram Nova-3 и Aura-2, DeepSeek Chat Completions.
+  unblocks: Проверка голосового запроса через Uvicorn без ключей внешних сервисов.
+assumptions:
+  - id: speech-and-dialogue-contract
+    status: supported
+    claim: На локальной имитации backend передаёт WAV в STT, его текст в LLM и чистый ответ LLM в TTS.
+    reason: Локальные обработчики проверяют тип тела, параметры, тестовую авторизацию и содержимое перед успешным ответом.
+    verification: На снимке voice-mvp-local запрос вернул отдельные статусы stt, llm, tts, затем WAV 24 кГц и эмоцию thoughtful. Полный WAV декодируется стандартным модулем Python wave.
+    source: postman/mocks/voice-providers/default.js и postman/collections/voice-mvp
+    updated_at: '2026-12-05'
+  - id: tts-http-503
+    status: supported
+    claim: Ответ HTTP 503 имитации TTS приводит к терминальному событию tts_unavailable после трёх статусов.
+    reason: Сценарий fail-tts отдаёт HTTP 503 после проверки запроса синтеза.
+    verification: На снимке voice-mvp-local коллекция с expected_terminal=tts_unavailable прошла пять проверок.
+    source: postman/mocks/voice-providers/default.js и postman/collections/voice-mvp
+    updated_at: '2026-12-05'
+  - id: live-provider-smoke
+    status: unknown
+    claim: Конкретная учётная запись Deepgram обслуживает Nova-3 и Aura-2 с параметрами адаптера.
+    reason: Доступ зависит от ключа, проекта и актуальной конфигурации провайдера.
+    verification: Успешно прогнана локальная имитация. Проверка с реальным ключом Deepgram пока недоступна.
+    source: https://developers.deepgram.com/reference/text-to-speech/speak-request
+    updated_at: '2026-12-05'
+fingerprints:
+  - id: voice-mvp-local
+    date: '2026-12-05'
+    commit: '97ab20b + локальные изменения ветки feature/voice-mvp'
+    cli: '1.73.0'

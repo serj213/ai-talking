@@ -7,11 +7,15 @@ from fastapi.responses import JSONResponse
 
 from talking_agent.application.conversations import ConversationService
 from talking_agent.transport.http.generated_contract import (
+    VOICE_OPERATION,
+    VOICE_PATH,
+    VOICE_RESPONSES,
     CreateConversationResponse,
     ErrorResponse,
     SendMessageRequest,
     SendMessageResponse,
 )
+from talking_agent.transport.http.voice import VoiceMessageResponse
 
 router = APIRouter(prefix="/v1/conversations")
 
@@ -63,3 +67,14 @@ async def send_message(
             with suppress(asyncio.CancelledError):
                 await reply_task
     return SendMessageResponse(reply=reply)
+
+
+@router.post(
+    VOICE_PATH.removeprefix(router.prefix),
+    response_class=VoiceMessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses=VOICE_RESPONSES,
+    openapi_extra=VOICE_OPERATION,
+)
+async def send_voice_message(conversation_id: str, request: Request) -> VoiceMessageResponse:
+    return VoiceMessageResponse(request, conversation_service(request), conversation_id)

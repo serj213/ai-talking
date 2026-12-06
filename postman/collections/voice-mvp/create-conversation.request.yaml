@@ -1,0 +1,13 @@
+$kind: http-request
+name: Создать разговор
+order: 1000
+method: POST
+url: '{{base_url}}/v1/conversations'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Сессия создана", () => {
+        pm.response.to.have.status(201);
+        pm.expect(pm.response.json().conversation_id).to.be.a("string").and.not.be.empty;
+      });
+      pm.collectionVariables.set("conversation_id", pm.response.json().conversation_id);

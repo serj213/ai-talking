@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Голосовой агент</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+  main { width: min(28rem, calc(100% - 3rem)); padding: 2rem 0; }
+  h1 { font-size: clamp(2rem, 7vw, 3rem); margin: 0; }
+  p { line-height: 1.5; }
+  button { font: inherit; font-weight: 600; padding: .85rem 1.3rem; border: 0;
+    border-radius: .65rem; color: white; background: #175a53; cursor: pointer; }
+  button:disabled { opacity: .65; cursor: wait; }
+  audio { width: 100%; }
+</style>
+<main>
+  <h1>Голосовой агент</h1>
+  <p>__VOICE_MODE_DESCRIPTION__</p>
+  <p>Скажите короткую фразу на английском, до 30 секунд.</p>
+  <button id="record" type="button">Начать запись</button>
+  <p id="status" role="status">Готов к записи.</p>
+  <audio id="reply" controls hidden aria-label="Аудио ответа"></audio>
+  <p id="playback-status" role="status"></p>
+</main>
+<script type="module">
+  const button = document.querySelector('#record');
+  const status = document.querySelector('#status');
+  const reply = document.querySelector('#reply');
+  const playbackStatus = document.querySelector('#playback-status');
+  const playbackError = 'Не удалось воспроизвести аудио ответа.';
+  const sampleRate = 16000;
+  const stages = {
+    stt: 'Распознаю речь…',
+    llm: 'Готовлю ответ…',
+    tts: 'Озвучиваю ответ…',
+  };
+  let recorder;
+  let conversationId;
+  let replyUrl;
+
+  async function toWav(recording) {
+    const decoder = new OfflineAudioContext(1, 1, sampleRate);
+    const audio = await decoder.decodeAudioData(await recording.arrayBuffer());
+    const length = Math.min(audio.length, sampleRate * 30);
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+    const wav = new ArrayBuffer(44 + length * 2);
+    const view = new DataView(wav);
+    const text = new TextEncoder();
+    for (const [offset, label] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']]) {
+      new Uint8Array(wav).set(text.encode(label), offset);
+    }
+    for (const [offset, value] of [[4, wav.byteLength - 8], [16, 16], [24, sampleRate], [28, sampleRate * 2], [40, length * 2]]) {
+      view.setUint32(offset, value, true);
+    }
+    for (const [offset, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) {
+      view.setUint16(offset, value, true);
+    }
+    for (let i = 0; i < length; i++) {
+      const sample = channels.reduce((sum, channel) => sum + channel[i], 0) / channels.length;
+      view.setInt16(44 + i * 2, Math.max(-32768, Math.min(32767, sample * 32768)), true);
+    }
+    return wav;
+  }
+
+  async function readReply(response) {
+    if (!response.ok) throw new Error((await response.json()).code);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error('Ответ прервался.');
+        const lines = (pending + value).split('\n');
+        pending = lines.pop();
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.type === 'status') status.textContent = stages[event.stage];
+          if (event.type === 'error') throw new Error(event.code);
+          if (event.type === 'result') return event;
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
+  async function send(recording) {
+    status.textContent = 'Отправляю запись…';
+    if (!conversationId) {
+      const session = await fetch('/v1/conversations', { method: 'POST' });
+      if (!session.ok) throw new Error('Не удалось начать диалог.');
+      conversationId = (await session.json()).conversation_id;
+    }
+    const response = await fetch(`/v1/conversations/${conversationId}/voice-messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav' },
+      body: await toWav(recording),
+    });
+    const event = await readReply(response);
+    const bytes = Uint8Array.from(atob(event.audio_base64), char => char.charCodeAt(0));
+    if (replyUrl) URL.revokeObjectURL(replyUrl);
+    replyUrl = URL.createObjectURL(new Blob([bytes], { type: event.media_type }));
+    playbackStatus.textContent = '';
+    reply.src = replyUrl;
+    reply.hidden = false;
+    status.textContent = 'Ответ готов.';
+    try {
+      await reply.play();
+    } catch (error) {
+      playbackStatus.textContent = error.name === 'NotAllowedError' && !reply.error
+        ? 'Автовоспроизведение заблокировано. Нажмите ▶ в плеере, чтобы прослушать ответ.'
+        : playbackError;
+    }
+  }
+
+  reply.addEventListener('playing', () => {
+    playbackStatus.textContent = '';
+  });
+
+  reply.addEventListener('error', () => {
+    playbackStatus.textContent = playbackError;
+  });
+
+  function ready() {
+    button.disabled = false;
+    button.textContent = 'Начать запись';
+    recorder = undefined;
+  }
+
+  function showError(error) {
+    status.textContent = error.name === 'NotAllowedError'
+      ? 'Разрешите доступ к микрофону в браузере.'
+      : `Ошибка · ${error.message}`;
+  }
+
+  button.addEventListener('click', async () => {
+    if (recorder?.state === 'recording') {
+      button.disabled = true;
+      recorder.stop();
+      return;
+    }
+    let stream;
+    try {
+      button.disabled = true;
+      reply.pause();
+      status.textContent = 'Подключаю микрофон…';
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recorder = new MediaRecorder(stream);
+      const chunks = [];
+      recorder.addEventListener('dataavailable', event => chunks.push(event.data));
+      recorder.addEventListener('stop', async () => {
+        clearTimeout(limit);
+        button.disabled = true;
+        stream.getTracks().forEach(track => track.stop());
+        try {
+          await send(new Blob(chunks, { type: recorder.mimeType }));
+        } catch (error) {
+          showError(error);
+        } finally {
+          ready();
+        }
+      }, { once: true });
+      recorder.start();
+      const limit = setTimeout(() => {
+        if (recorder?.state === 'recording') {
+          button.disabled = true;
+          recorder.stop();
+        }
+      }, 29000);
+      status.textContent = 'Слушаю…';
+      button.textContent = 'Отправить реплику';
+      button.disabled = false;
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      showError(error);
+      ready();
+    }
+  });
+</script>
+</html>

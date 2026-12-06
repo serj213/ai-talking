@@ -1,0 +1,43 @@
+$kind: http-request
+name: Отправить голосовую реплику
+order: 2000
+method: POST
+url: '{{base_url}}/v1/conversations/{{conversation_id}}/voice-messages'
+headers:
+  Content-Type: audio/wav
+body:
+  type: file
+  content:
+    src: '{{wav_file}}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Сервер отдаёт поток NDJSON без кэширования", () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.headers.get("Content-Type")).to.include("application/x-ndjson");
+        pm.expect(pm.response.headers.get("Cache-Control")).to.include("no-store");
+      });
+      const events = pm.response.text().trim().split("\n").map(JSON.parse);
+      pm.test("Стадии проходят по порядку", () => {
+        pm.expect(events.slice(0, -1)).to.deep.equal([
+          {type: "status", stage: "stt"},
+          {type: "status", stage: "llm"},
+          {type: "status", stage: "tts"}
+        ]);
+      });
+      const expected = pm.variables.get("expected_terminal");
+      if (expected !== "result") {
+        pm.test("Отказ синтеза возвращает терминальную ошибку", () => {
+          pm.expect(events.at(-1)).to.deep.equal({type: "error", stage: "tts", code: expected});
+        });
+      } else {
+        pm.test("Итог содержит WAV и эмоцию аватара", () => {
+          const result = events.at(-1);
+          pm.expect(result).to.have.all.keys("type", "media_type", "audio_base64", "emotion");
+          pm.expect(result.type).to.equal("result");
+          pm.expect(result.media_type).to.equal("audio/wav");
+          pm.expect(result.audio_base64).to.match(/^UklGR/);
+          pm.expect(["neutral", "happy", "thoughtful", "surprised", "concerned", "encouraging"])
+            .to.include(result.emotion);
+        });
+      }

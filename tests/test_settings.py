@@ -86,3 +86,71 @@ def test_readme_documents_available_commands() -> None:
     assert "uv run talking-agent" in readme
     assert "make gen-openapi" in readme
     assert "make check" in readme
+
+
+def test_settings_use_fake_speech_by_default() -> None:
+    settings = AppSettings(_env_file=None)
+    assert settings.speech_provider == "fake"
+    assert settings.voice_timeout_seconds == 30
+
+
+@pytest.mark.parametrize("key", ["", "  ", "bad\nkey"])
+def test_settings_require_valid_deepgram_token(monkeypatch, key) -> None:
+    monkeypatch.setenv("SPEECH_PROVIDER", "deepgram")
+    monkeypatch.setenv("DEEPGRAM_API_KEY", key)
+
+    with pytest.raises(ValidationError, match="DEEPGRAM_API_KEY") as raised:
+        AppSettings(_env_file=None)
+    assert "input_value" not in str(raised.value)
+
+
+@pytest.mark.parametrize("url", ["file:///private/tmp/socket", "https://user:password@example.com", "https://example.com/?q=x"])
+def test_settings_reject_invalid_deepgram_base_url(monkeypatch, url) -> None:
+    monkeypatch.setenv("DEEPGRAM_BASE_URL", url)
+
+    with pytest.raises(ValidationError, match="DEEPGRAM_BASE_URL"):
+        AppSettings(_env_file=None)
+
+
+@pytest.mark.parametrize("seconds", ["0", "nan", "inf"])
+def test_settings_reject_invalid_voice_timeout(monkeypatch, seconds) -> None:
+    monkeypatch.setenv("VOICE_TIMEOUT_SECONDS", seconds)
+
+    with pytest.raises(ValidationError, match="VOICE_TIMEOUT_SECONDS"):
+        AppSettings(_env_file=None)
+
+
+@pytest.mark.parametrize("provider_setting", ["SPEECH_PROVIDER", "LLM_PROVIDER"])
+@pytest.mark.parametrize("key", [None, "", "  ", "not-a\nsecret", "non-ascii-ñ"])
+def test_settings_require_valid_openai_token(monkeypatch, provider_setting, key) -> None:
+    monkeypatch.setenv(provider_setting, "openai")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if key is not None:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+
+    with pytest.raises(ValidationError, match="OPENAI_API_KEY") as raised:
+        AppSettings(_env_file=None)
+    assert "input_value" not in str(raised.value)
+
+
+def test_settings_reject_infinite_openai_llm_timeout() -> None:
+    with pytest.raises(ValidationError, match="LLM_TIMEOUT_SECONDS"):
+        AppSettings(
+            _env_file=None,
+            LLM_PROVIDER="openai",
+            OPENAI_API_KEY="test-key",
+            LLM_TIMEOUT_SECONDS="inf",
+        )
+
+
+@pytest.mark.parametrize("llm_provider", ["fake", "deepseek"])
+def test_settings_preserve_other_llm_timeout_values(llm_provider: str) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        SPEECH_PROVIDER="openai",
+        LLM_PROVIDER=llm_provider,
+        OPENAI_API_KEY="test-key",
+        DEEPSEEK_API_KEY="test-key",
+        LLM_TIMEOUT_SECONDS="inf",
+    )
+    assert settings.llm_timeout_seconds == float("inf")

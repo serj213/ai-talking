@@ -1,0 +1,6 @@
+$kind: collection
+name: Голосовой MVP
+variables:
+  base_url: 'http://127.0.0.1:8000'
+  wav_file: 'voice-input.wav'
+  expected_terminal: result

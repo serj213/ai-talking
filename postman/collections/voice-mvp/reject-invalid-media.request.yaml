@@ -1,0 +1,17 @@
+$kind: http-request
+name: Отклонить неподдерживаемый формат
+order: 3000
+method: POST
+url: '{{base_url}}/v1/conversations/{{conversation_id}}/voice-messages'
+headers:
+  Content-Type: text/plain
+body:
+  type: text
+  content: hello
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Неподдерживаемый формат отклонён до начала потока", () => {
+        pm.response.to.have.status(415);
+        pm.expect(pm.response.json()).to.deep.equal({code: "unsupported_audio_format"});
+      });

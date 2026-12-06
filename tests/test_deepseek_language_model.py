@@ -101,3 +101,38 @@ async def deepseek_adapter_propagates_cancellation() -> None:
 
         with pytest.raises(asyncio.CancelledError):
             await reply
+
+
+def test_deepseek_adapter_enables_json_mode_for_voice_only() -> None:
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi!"}}]})
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="https://api.deepseek.com",
+        ) as client:
+            adapter = DeepSeekLanguageModel(client, "test-key", "deepseek-flash")
+            await adapter.generate(GenerateReplyRequest(messages=()))
+            await adapter.generate(GenerateReplyRequest(messages=(), voice=True))
+
+    asyncio.run(scenario())
+    assert "response_format" not in bodies[0]
+    assert bodies[1]["response_format"] == {"type": "json_object"}
+
+
+def test_deepseek_adapter_maps_empty_choices_to_an_invalid_response() -> None:
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"choices": []})),
+            base_url="https://api.deepseek.com",
+        ) as client:
+            from talking_agent.application.voice import InvalidProviderResponse
+
+            adapter = DeepSeekLanguageModel(client, "test-key", "deepseek-flash")
+            with pytest.raises(InvalidProviderResponse):
+                await adapter.generate(GenerateReplyRequest(messages=()))
+
+    asyncio.run(scenario())

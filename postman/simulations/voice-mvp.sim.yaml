@@ -1,0 +1,6 @@
+simulation: voice-mvp
+routing: path
+mocks:
+  - name: Провайдеры голосовой реплики
+    routeKey: speech
+    path: ../mocks/voice-providers/config.yaml
